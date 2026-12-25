@@ -39,46 +39,9 @@
         <span class="text-[11px] font-medium px-2.5 py-1 rounded-full bg-stone-900 border border-stone-800 text-stone-400">
           Seller Studio
         </span>
-        <!-- API 키 설정 버튼 -->
-        <button id="openSettingsBtn" aria-label="API 키 설정" class="w-8 h-8 rounded-lg bg-stone-900 border border-stone-800 flex items-center justify-center text-stone-300 hover:text-amber-400 transition-colors">
-          <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
-            <path stroke-linecap="round" stroke-linejoin="round" d="M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 001.065 2.572c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 00-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 00-2.572 1.065c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 00-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 00-1.065-2.572c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 001.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065z" />
-            <path stroke-linecap="round" stroke-linejoin="round" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z" />
-          </svg>
-        </button>
       </div>
     </div>
   </header>
-
-  <!-- API 키 설정 모달 -->
-  <div id="settingsModal" class="hidden fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
-    <div class="w-full max-w-sm rounded-2xl bg-stone-900 border border-stone-800 p-5 space-y-4">
-      <div class="flex items-center justify-between">
-        <h2 class="text-sm font-bold text-white">Gemini API 키 설정</h2>
-        <button id="closeSettingsBtn" class="text-stone-400 hover:text-white text-lg leading-none">&times;</button>
-      </div>
-      <p class="text-xs text-stone-400 leading-relaxed">
-        AI 시세 분석과 판매글 작성을 위해 본인의 <strong class="text-amber-400">Gemini API 키</strong>를 입력하세요. 입력한 키는 현재 기기(브라우저)에만 안전하게 저장됩니다.
-      </p>
-      <input
-        id="apiKeyInput"
-        type="password"
-        placeholder="AIzaSy..."
-        class="w-full px-3 py-2.5 rounded-xl bg-stone-950 border border-stone-800 text-xs text-white focus:outline-none focus:border-amber-500"
-      />
-      <div class="flex gap-2">
-        <button id="clearApiKeyBtn" class="flex-1 py-2.5 rounded-xl bg-stone-800 hover:bg-stone-700 text-stone-300 text-xs font-semibold">
-          삭제
-        </button>
-        <button id="saveApiKeyBtn" class="flex-1 py-2.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-stone-950 text-xs font-bold">
-          저장
-        </button>
-      </div>
-      <p class="text-[10px] text-stone-500 text-center">
-        키 발급: Google AI Studio (aistudio.google.com)
-      </p>
-    </div>
-  </div>
 
   <!-- 메인 컨테이너 -->
   <main class="max-w-md mx-auto px-4 pt-5 pb-28 space-y-6">
@@ -258,25 +221,6 @@
 
     const $ = (id) => document.getElementById(id);
 
-    // API 키 관리 (localStorage)
-    const getApiKey = () => localStorage.getItem("v054_gemini_api_key") || "";
-    const openSettings = () => {
-      $("apiKeyInput").value = getApiKey();
-      $("settingsModal").classList.remove("hidden");
-    };
-    $("openSettingsBtn").addEventListener("click", openSettings);
-    $("closeSettingsBtn").addEventListener("click", () => $("settingsModal").classList.add("hidden"));
-    $("saveApiKeyBtn").addEventListener("click", () => {
-      const val = $("apiKeyInput").value.trim();
-      if (val) localStorage.setItem("v054_gemini_api_key", val);
-      $("settingsModal").classList.add("hidden");
-      showError("");
-    });
-    $("clearApiKeyBtn").addEventListener("click", () => {
-      localStorage.removeItem("v054_gemini_api_key");
-      $("apiKeyInput").value = "";
-    });
-
     // 에러 표시
     const showError = (msg) => {
       if (!msg) {
@@ -392,10 +336,9 @@
 
     // 시세 확인 실행
     $("runPriceCheckBtn").addEventListener("click", async () => {
-      const apiKey = getApiKey();
+      const apiKey = "";
       if (!apiKey) {
-        showError("우측 상단 톱니바퀴(설정)에서 Gemini API 키를 먼저 입력해주세요.");
-        openSettings();
+        showError("현재 버전에는 AI API 키가 연결되어 있지 않습니다.");
         return;
       }
       if (images.length === 0) {
@@ -612,10 +555,9 @@
 
     // AI 판매글 작성
     $("generateCopyBtn").addEventListener("click", async () => {
-      const apiKey = getApiKey();
+      const apiKey = "";
       if (!apiKey) {
-        showError("우측 상단 톱니바퀴(설정)에서 Gemini API 키를 먼저 입력해주세요.");
-        openSettings();
+        showError("현재 버전에는 AI API 키가 연결되어 있지 않습니다.");
         return;
       }
       $("generateCopyBtn").textContent = "작성 중...";
