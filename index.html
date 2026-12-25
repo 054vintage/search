@@ -320,11 +320,16 @@
     ["stitchTitle", "stitchPrice", "stitchSize"].forEach((id) => $(id).addEventListener("input", syncPreview));
 
     // Fetch Helper
+// Fetch Helper
     const fetchWithRetry = async (url, options, retries = 2, delay = 1000) => {
       try {
         const res = await fetch(url, options);
-        if (!res.ok) throw new Error(`HTTP ${res.status}`);
-        return await res.json();
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) {
+          const detail = data?.error?.message || data?.error || `HTTP ${res.status}`;
+          throw new Error(detail);
+        }
+        return data;
       } catch (err) {
         if (retries > 0) {
           await new Promise((r) => setTimeout(r, delay));
@@ -540,7 +545,7 @@
         $("goToStitchBtn").addEventListener("click", () => switchTab("bidstitch"));
       } catch (err) {
         console.error(err);
-        showError("분석 중 오류가 발생했습니다. API 키와 네트워크 상태를 확인해주세요.");
+        showError(`오류 원인: ${err.message || "분석 중 오류가 발생했습니다."}`);
       } finally {
         $("runPriceCheckBtn").disabled = false;
         $("priceBtnContent").textContent = "AI 시세 확인 실행";
