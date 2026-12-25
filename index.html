@@ -386,9 +386,8 @@
         }));
 
         const payload = {
-          contents: [{ role: "user", parts: [{ text: prompt }, ...imageParts] }],
-          tools: [{ google_search: {} }]
-        };
+     contents: [{ role: "user", parts: [{ text: prompt }, ...imageParts] }]
+   };
 
         const result = await fetchWithRetry("/api/gemini", {
           method: "POST",
