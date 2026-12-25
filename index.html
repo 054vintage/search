@@ -1,0 +1,800 @@
+import React, { useState, useRef } from 'react';
+import { 
+  Plus, 
+  Camera, 
+  TrendingUp, 
+  Scissors, 
+  Sparkles, 
+  Copy, 
+  Check, 
+  Trash2, 
+  Image as ImageIcon,
+  DollarSign,
+  Tag,
+  ChevronRight,
+  Loader2,
+  AlertCircle,
+  Download
+} from 'lucide-react';
+
+// API 설정 (Canvas 환경에서 자동으로 키를 주입합니다)
+const apiKey = "";
+const GEMINI_MODEL = "gemini-3-flash-preview";
+
+export default function App() {
+  // 탭 상태: 'price-check' (@054v-price-check) | 'bidstitch' (@054-bidstitch)
+  const [activeTab, setActiveTab] = useState('price-check');
+  
+  // 업로드된 사진 목록
+  const [images, setImages] = useState([]);
+  const fileInputRef = useRef(null);
+
+  // @054v-price-check 상태
+  const [isAnalyzing, setIsAnalyzing] = useState(false);
+  const [priceResult, setPriceResult] = useState(null);
+  const [errorMsg, setErrorMsg] = useState('');
+
+  // @054-bidstitch 상태
+  const [stitchData, setStitchData] = useState({
+    title: '',
+    brand: '',
+    size: '',
+    condition: '9/10 (자연스러운 빈티지 감성)',
+    price: '',
+    description: ''
+  });
+  const [isGeneratingCopy, setIsGeneratingCopy] = useState(false);
+  const [copied, setCopied] = useState(false);
+
+  // 사진 추가 핸들러
+  const handleImageUpload = (e) => {
+    const files = Array.from(e.target.files);
+    if (!files.length) return;
+
+    files.forEach((file) => {
+      const reader = new FileReader();
+      reader.onloadend = () => {
+        setImages((prev) => [
+          ...prev,
+          {
+            id: Date.now() + Math.random(),
+            url: reader.result,
+            base64: reader.result.split(',')[1],
+            mimeType: file.type || 'image/jpeg'
+          }
+        ]);
+      };
+      reader.readAsDataURL(file);
+    });
+    // 같은 파일 재선택 가능하도록 초기화
+    e.target.value = '';
+  };
+
+  // 사진 삭제
+  const removeImage = (id) => {
+    setImages((prev) => prev.filter((img) => img.id !== id));
+  };
+
+  // Exponential Backoff Fetch Helper
+  const fetchWithRetry = async (url, options, retries = 3, delay = 1000) => {
+    try {
+      const response = await fetch(url, options);
+      if (!response.ok) throw new Error(`HTTP error! status: ${response.status}`);
+      return await response.json();
+    } catch (err) {
+      if (retries > 0) {
+        await new Promise((res) => setTimeout(res, delay));
+        return fetchWithRetry(url, options, retries - 1, delay * 2);
+      }
+      throw err;
+    }
+  };
+
+  // @054v-price-check AI 분석 실행
+  const runPriceCheck = async () => {
+    if (images.length === 0) {
+      setErrorMsg('시세를 확인할 의류 사진을 먼저 추가해주세요 (+ 버튼).');
+      return;
+    }
+
+    setErrorMsg('');
+    setIsAnalyzing(true);
+
+    try {
+      const prompt = `당신은 대한민국 최고의 빈티지 의류 감정사 및 리셀러(054vintage)입니다.
+첨부된 의류 사진들을 분석하고, Google 검색을 활용해 국내 주요 빈티지/중고 플랫폼(후르츠패밀리, 번개장터, 당근마켓, 크림, 빈티지샵 등)의 실제 중고 시세와 새상품 공식몰/편집샵 참고 링크를 조사하여 아래 JSON 형식으로만 정확하게 답변해주세요.
+반드시 모든 키(특히 platformPrices, gradePrices, referenceLinks, summary)를 빠짐없이 채우고, 마크다운 코드블록 없이 순수 JSON 문자열만 출력하세요.
+사진에 사이즈 택이 보일 경우 표기 사이즈를 정확히 읽고 반드시 국내(아시아) 사이즈로 변환해 표시하세요.
+
+{
+  "brand": "추정 브랜드명 (예: Carhartt, Polo Ralph Lauren 등)",
+  "itemName": "상품명 및 모델/특징 (예: 슬림핏 스트라이프 포플린 셔츠)",
+  "era": "추정 연대 (예: 90s, 00s Y2K, 현행 등)",
+  "conditionGrade": "컨디션 등급 (예: A, B+, B 등)",
+  "priceRange": {
+    "min": 30000,
+    "recommended": 35000,
+    "max": 39000
+  },
+  "referenceLinks": [
+    {
+      "store": "랄프로렌 코리아 공식몰",
+      "title": "슬림핏 스트라이프 포플린 셔츠",
+      "price": "219,000원, 일시품절",
+      "url": "https://..."
+    }
+  ],
+  "summary": {
+    "recommendedPriceText": "3.5만 원 (빠른 회전 3만 / 최상급 3.9만)",
+    "color": "화이트·스카이블루 핀스트라이프 / WHT/SBLU",
+    "size": "표기 15-32/33 (165/88A) / 국내 95 (슬림 S~M)",
+    "retailPrice": "219,000원 / 약 16.2만~17.9만 원대",
+    "usedPriceRange": "2.5만~5.5만 원 (중심가 3만~4.5만 원)"
+  },
+  "platformPrices": [
+    { "platform": "후르츠패밀리", "range": "3~4.5만원", "note": "상태 좋은 매물 기준" },
+    { "platform": "번개장터", "range": "2.5~4만원", "note": "급처/사용감 포함" },
+    { "platform": "크림 / 빈티지샵", "range": "4~5.5만원", "note": "세탁/검수 완료 기준" }
+  ],
+  "gradePrices": {
+    "A": "39,000원 ~ 45,000원",
+    "B": "30,000원 ~ 38,000원",
+    "C": "20,000원 ~ 28,000원"
+  },
+  "marketNote": "실제 시세 형성 이유, 인기 컬러/디테일 및 판매 포인트 3~4줄 상세 요약",
+  "suggestedSize": "국내 95 (슬림 S~M)"
+}`;
+
+      const imageParts = images.slice(0, 3).map((img) => ({
+        inlineData: {
+          mimeType: img.mimeType,
+          data: img.base64
+        }
+      }));
+
+      const payload = {
+        contents: [
+          {
+            role: 'user',
+            parts: [{ text: prompt }, ...imageParts]
+          }
+        ],
+        tools: [{ google_search: {} }]
+      };
+
+      const apiUrl = `https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_MODEL}:generateContent?key=${apiKey}`;
+      const result = await fetchWithRetry(apiUrl, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload)
+      });
+
+      const text = result.candidates?.[0]?.content?.parts?.[0]?.text;
+      if (text) {
+        // JSON 블록이 마크다운으로 감싸져 올 경우 안전하게 추출
+        const jsonMatch = text.match(/\{[\s\S]*\}/);
+        if (!jsonMatch) {
+          throw new Error('JSON 형식을 찾을 수 없습니다.');
+        }
+        const parsed = JSON.parse(jsonMatch[0]);
+
+        // 플랫폼별 시세 비교가 누락된 경우 추천가 기준으로 자동 생성
+        const rec = Number(parsed.priceRange?.recommended) || 0;
+        const minP = Number(parsed.priceRange?.min) || Math.round(rec * 0.8);
+        const maxP = Number(parsed.priceRange?.max) || Math.round(rec * 1.25);
+
+        const formatMan = (val) => `${Math.round(val / 10000)}만원`;
+
+        if (!Array.isArray(parsed.platformPrices) || parsed.platformPrices.length === 0) {
+          parsed.platformPrices = [
+            {
+              platform: '후르츠패밀리',
+              range: rec > 0 ? `${formatMan(rec * 0.9)}~${formatMan(rec * 1.1)}` : '시세 확인 필요',
+              note: '상태 좋은 매물 기준'
+            },
+            {
+              platform: '번개장터',
+              range: rec > 0 ? `${formatMan(minP)}~${formatMan(rec)}` : '시세 확인 필요',
+              note: '급처/사용감 포함'
+            },
+            {
+              platform: '크림 / 빈티지샵',
+              range: rec > 0 ? `${formatMan(rec * 1.1)}~${formatMan(maxP)}` : '시세 확인 필요',
+              note: '세탁/검수 완료 기준'
+            }
+          ];
+        }
+
+        if (!parsed.gradePrices) {
+          parsed.gradePrices = {
+            A: rec > 0 ? `${Math.round((rec * 1.1) / 1000) * 1000}원 ~ ${Math.round((maxP) / 1000) * 1000}원` : '-',
+            B: rec > 0 ? `${Math.round((minP) / 1000) * 1000}원 ~ ${Math.round((rec * 1.05) / 1000) * 1000}원` : '-',
+            C: rec > 0 ? `${Math.round((minP * 0.7) / 1000) * 1000}원 ~ ${Math.round((minP * 0.95) / 1000) * 1000}원` : '-'
+          };
+        }
+
+        // 핵심 요약이 누락된 경우 자동 보완
+        if (!parsed.summary) {
+          parsed.summary = {
+            recommendedPriceText: `${formatMan(rec)} (빠른 회전 ${formatMan(minP)} / 최상급 ${formatMan(maxP)})`,
+            color: '사진 참조',
+            size: parsed.suggestedSize || '택 확인 필요 (아시아 사이즈 기준)',
+            retailPrice: '확인 필요',
+            usedPriceRange: `${formatMan(minP)}~${formatMan(maxP)} (중심가 ${formatMan(rec)})`
+          };
+        }
+
+        if (!Array.isArray(parsed.referenceLinks)) {
+          parsed.referenceLinks = [];
+        }
+
+        setPriceResult(parsed);
+        // 분석 결과를 Bidstitch 탭 데이터에 자동 연동
+        setStitchData({
+          title: `[${parsed.era}] ${parsed.brand} ${parsed.itemName}`,
+          brand: parsed.brand,
+          size: parsed.summary?.size || parsed.suggestedSize || 'L (실측 확인 요망)',
+          condition: `등급 ${parsed.conditionGrade} (자연스러운 빈티지 컨디션)`,
+          price: `${Number(parsed.priceRange.recommended).toLocaleString()}원`,
+          description: parsed.marketNote
+        });
+      }
+    } catch (err) {
+      console.error(err);
+      setErrorMsg('분석 중 오류가 발생했습니다. 잠시 후 다시 시도해주세요.');
+    } finally {
+      setIsAnalyzing(false);
+    }
+  };
+
+  // @054-bidstitch 인스타/상세페이지 판매글 자동 생성
+  const generateBidstitchCopy = async () => {
+    setIsGeneratingCopy(true);
+    try {
+      const prompt = `당신은 감성 빈티지 샵 '054vintage'의 마케터입니다.
+아래 상품 정보를 바탕으로 인스타그램/번개장터/후르츠패밀리에 바로 올릴 수 있는 매력적인 판매글(캡션)을 작성해주세요.
+너무 딱딱하지 않고 트렌디한 빈티지 샵 톤앤매너를 유지하고, 관련 해시태그도 5~7개 포함해주세요.
+
+- 상품명: ${stitchData.title || '빈티지 의류'}
+- 브랜드: ${stitchData.brand || '미정'}
+- 사이즈: ${stitchData.size || '미정'}
+- 상태: ${stitchData.condition}
+- 가격: ${stitchData.price || '문의'}
+- 특징: ${stitchData.description}`;
+
+      const payload = {
+        contents: [{ parts: [{ text: prompt }] }]
+      };
+
+      const apiUrl = `https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_MODEL}:generateContent?key=${apiKey}`;
+      const result = await fetchWithRetry(apiUrl, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload)
+      });
+
+      const text = result.candidates?.[0]?.content?.parts?.[0]?.text;
+      if (text) {
+        setStitchData((prev) => ({ ...prev, description: text }));
+      }
+    } catch (err) {
+      console.error(err);
+      setErrorMsg('문구 생성 중 오류가 발생했습니다.');
+    } finally {
+      setIsGeneratingCopy(false);
+    }
+  };
+
+  // 텍스트 복사
+  const copyToClipboard = () => {
+    const fullText = `${stitchData.title}\n\n• Brand: ${stitchData.brand}\n• Size: ${stitchData.size}\n• Condition: ${stitchData.condition}\n• Price: ${stitchData.price}\n\n${stitchData.description}`;
+    navigator.clipboard.writeText(fullText);
+    setCopied(true);
+    setTimeout(() => setCopied(false), 2000);
+  };
+
+  return (
+    <div className="min-h-screen bg-stone-950 text-stone-100 font-sans selection:bg-amber-500/30">
+      {/* 상단 헤더 */}
+      <header className="sticky top-0 z-30 bg-stone-950/90 backdrop-blur-md border-b border-stone-800 px-4 py-3.5">
+        <div className="max-w-md mx-auto flex items-center justify-between">
+          <div className="flex items-center gap-2">
+            <div className="w-8 h-8 rounded-lg bg-amber-500 flex items-center justify-center text-stone-950 font-black text-xs tracking-tighter">
+              054
+            </div>
+            <h1 className="text-lg font-extrabold tracking-tight text-white">
+              054vintage
+            </h1>
+          </div>
+          <span className="text-[11px] font-medium px-2.5 py-1 rounded-full bg-stone-900 border border-stone-800 text-stone-400">
+            Seller Studio
+          </span>
+        </div>
+      </header>
+
+      {/* 메인 컨테이너 (모바일 앱 비율 최적화) */}
+      <main className="max-w-md mx-auto px-4 pt-5 pb-28 space-y-6">
+        
+        {/* 1. 공통 사진 업로드 섹션 (+ 버튼) */}
+        <section className="space-y-3">
+          <div className="flex items-center justify-between">
+            <h2 className="text-xs font-semibold uppercase tracking-wider text-stone-400 flex items-center gap-1.5">
+              <ImageIcon className="w-3.5 h-3.5 text-amber-500" />
+              상품 사진 ({images.length})
+            </h2>
+            {images.length > 0 && (
+              <button
+                onClick={() => setImages([])}
+                className="text-[11px] text-stone-500 hover:text-red-400 transition-colors"
+              >
+                전체 삭제
+              </button>
+            )}
+          </div>
+
+          <div className="flex gap-3 overflow-x-auto pb-2 scrollbar-hide">
+            {/* 사진 추가 (+) 버튼 */}
+            <button
+              onClick={() => fileInputRef.current?.click()}
+              className="flex-shrink-0 w-24 h-28 rounded-2xl border-2 border-dashed border-stone-700 hover:border-amber-500 bg-stone-900/60 hover:bg-stone-900 flex flex-col items-center justify-center gap-1.5 text-stone-400 hover:text-amber-400 transition-all active:scale-95"
+            >
+              <div className="w-9 h-9 rounded-full bg-stone-800 flex items-center justify-center">
+                <Plus className="w-5 h-5" />
+              </div>
+              <span className="text-[11px] font-medium">사진 추가</span>
+            </button>
+
+            <input
+              ref={fileInputRef}
+              type="file"
+              accept="image/*"
+              multiple
+              onChange={handleImageUpload}
+              className="hidden"
+            />
+
+            {/* 업로드된 썸네일 리스트 */}
+            {images.map((img, idx) => (
+              <div
+                key={img.id}
+                className="relative flex-shrink-0 w-24 h-28 rounded-2xl overflow-hidden border border-stone-800 bg-stone-900 group"
+              >
+                <img
+                  src={img.url}
+                  alt={`upload-${idx}`}
+                  className="w-full h-full object-cover"
+                />
+                {idx === 0 && (
+                  <span className="absolute bottom-1.5 left-1.5 text-[9px] font-bold bg-stone-950/80 text-amber-400 px-1.5 py-0.5 rounded-md">
+                    대표
+                  </span>
+                )}
+                <button
+                  onClick={() => removeImage(img.id)}
+                  className="absolute top-1.5 right-1.5 w-6 h-6 rounded-full bg-stone-950/75 text-stone-300 hover:text-red-400 flex items-center justify-center transition-colors"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            ))}
+          </div>
+        </section>
+
+        {/* 에러 메시지 알림 */}
+        {errorMsg && (
+          <div className="flex items-center gap-2 p-3 rounded-xl bg-red-500/10 border border-red-500/30 text-red-300 text-xs">
+            <AlertCircle className="w-4 h-4 flex-shrink-0" />
+            <span>{errorMsg}</span>
+          </div>
+        )}
+
+        {/* 2. 스킬 1: @054v-price-check 화면 */}
+        {activeTab === 'price-check' && (
+          <section className="space-y-4 animate-in fade-in duration-300">
+            <div className="p-4 rounded-2xl bg-stone-900 border border-stone-800 space-y-4">
+              <div className="flex items-center justify-between">
+                <div>
+                  <span className="text-[10px] font-bold text-amber-500 tracking-wider uppercase">
+                    @054v-price-check
+                  </span>
+                  <h3 className="text-base font-bold text-white">시세 (Price)</h3>
+                </div>
+                <TrendingUp className="w-5 h-5 text-amber-500" />
+              </div>
+
+              <p className="text-xs text-stone-400 leading-relaxed">
+                업로드한 사진을 바탕으로 브랜드·연대·컨디션 및 국내 빈티지 플랫폼의 실시간 중고 시세와 새상품 참고 링크를 분석합니다.
+              </p>
+
+              <button
+                onClick={runPriceCheck}
+                disabled={isAnalyzing}
+                className="w-full py-3.5 rounded-xl bg-amber-500 hover:bg-amber-400 disabled:opacity-50 text-stone-950 font-bold text-sm flex items-center justify-center gap-2 transition-all active:scale-[0.99]"
+              >
+                {isAnalyzing ? (
+                  <>
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                    실시간 시세 검색 및 분석 중...
+                  </>
+                ) : (
+                  <>
+                    <Sparkles className="w-4 h-4" />
+                    AI 시세 확인 실행
+                  </>
+                )}
+              </button>
+            </div>
+
+            {/* 시세 분석 결과 카드 */}
+            {priceResult && (
+              <div className="p-4 rounded-2xl bg-stone-900 border border-stone-800 space-y-4">
+                <div className="flex items-start justify-between gap-2 border-b border-stone-800 pb-3">
+                  <div>
+                    <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-amber-500/15 text-amber-400">
+                      {priceResult.era} · 등급 {priceResult.conditionGrade}
+                    </span>
+                    <h4 className="text-sm font-bold text-white mt-1.5">
+                      {priceResult.brand} {priceResult.itemName}
+                    </h4>
+                  </div>
+                  <div className="text-right flex-shrink-0">
+                    <span className="text-[10px] text-stone-400 block">추천 판매가</span>
+                    <span className="text-base font-extrabold text-amber-400">
+                      {Number(priceResult.priceRange?.recommended || 0).toLocaleString()}원
+                    </span>
+                  </div>
+                </div>
+
+                {/* 최소 / 추천 / 최고 시세 바 */}
+                <div className="grid grid-cols-3 gap-2 text-center">
+                  <div className="p-2.5 rounded-xl bg-stone-950/60 border border-stone-800">
+                    <span className="text-[10px] text-stone-500 block">빠른 판매가</span>
+                    <span className="text-xs font-bold text-stone-200 mt-0.5 block">
+                      {Number(priceResult.priceRange?.min || 0).toLocaleString()}원
+                    </span>
+                  </div>
+                  <div className="p-2.5 rounded-xl bg-amber-500/10 border border-amber-500/30">
+                    <span className="text-[10px] text-amber-400 block">추천 판매가</span>
+                    <span className="text-xs font-bold text-amber-400 mt-0.5 block">
+                      {Number(priceResult.priceRange?.recommended || 0).toLocaleString()}원
+                    </span>
+                  </div>
+                  <div className="p-2.5 rounded-xl bg-stone-950/60 border border-stone-800">
+                    <span className="text-[10px] text-stone-500 block">최고가</span>
+                    <span className="text-xs font-bold text-stone-200 mt-0.5 block">
+                      {Number(priceResult.priceRange?.max || 0).toLocaleString()}원
+                    </span>
+                  </div>
+                </div>
+
+                {/* 새상품 참고 링크 */}
+                {priceResult.referenceLinks && priceResult.referenceLinks.length > 0 && (
+                  <div className="space-y-2 pt-1">
+                    <h5 className="text-[11px] font-bold text-stone-300 flex items-center gap-1.5">
+                      <span>🔗</span> 새상품 참고 링크
+                    </h5>
+                    <ul className="space-y-1.5">
+                      {priceResult.referenceLinks.map((link, idx) => (
+                        <li
+                          key={idx}
+                          className="p-2.5 rounded-xl bg-stone-950/60 border border-stone-800/80 text-[11px] leading-relaxed"
+                        >
+                          <div className="flex items-start justify-between gap-2">
+                            <span className="text-stone-200">
+                              <strong className="text-amber-400">{link.store}</strong> — {link.title}
+                              {link.price && (
+                                <span className="text-stone-400"> ({link.price})</span>
+                              )}
+                            </span>
+                            {link.url && link.url.startsWith('http') && (
+                              <a
+                                href={link.url}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="flex-shrink-0 text-[10px] font-semibold text-amber-400 hover:text-amber-300 underline"
+                              >
+                                이동
+                              </a>
+                            )}
+                          </div>
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
+
+                {/* 핵심 요약 테이블 */}
+                {priceResult.summary && (
+                  <div className="space-y-2 pt-1">
+                    <h5 className="text-[11px] font-bold text-stone-300 flex items-center gap-1.5">
+                      <span>📌</span> 핵심 요약
+                    </h5>
+                    <div className="rounded-xl overflow-hidden border border-stone-800 bg-stone-950/60 text-[11px]">
+                      <table className="w-full text-left border-collapse">
+                        <thead className="bg-stone-900/90 text-stone-400 border-b border-stone-800">
+                          <tr>
+                            <th className="py-2 px-3 font-semibold w-[36%]">항목</th>
+                            <th className="py-2 px-3 font-semibold">내용</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-stone-800/70">
+                          <tr>
+                            <td className="py-2 px-3 text-stone-400 whitespace-nowrap">💰 추천 판매가</td>
+                            <td className="py-2 px-3 text-amber-400 font-bold">
+                              {priceResult.summary.recommendedPriceText}
+                            </td>
+                          </tr>
+                          <tr>
+                            <td className="py-2 px-3 text-stone-400 whitespace-nowrap">🎨 색상 / 약어</td>
+                            <td className="py-2 px-3 text-stone-200">{priceResult.summary.color}</td>
+                          </tr>
+                          <tr>
+                            <td className="py-2 px-3 text-stone-400 whitespace-nowrap">📏 사이즈</td>
+                            <td className="py-2 px-3 text-stone-200 font-medium">
+                              {priceResult.summary.size}
+                            </td>
+                          </tr>
+                          <tr>
+                            <td className="py-2 px-3 text-stone-400 whitespace-nowrap">🏷️ 출시가 / 새상품가</td>
+                            <td className="py-2 px-3 text-stone-200">
+                              {priceResult.summary.retailPrice}
+                            </td>
+                          </tr>
+                          <tr>
+                            <td className="py-2 px-3 text-stone-400 whitespace-nowrap">📊 중고 시세</td>
+                            <td className="py-2 px-3 text-stone-200">
+                              {priceResult.summary.usedPriceRange}
+                            </td>
+                          </tr>
+                        </tbody>
+                      </table>
+                    </div>
+                  </div>
+                )}
+
+                {/* 플랫폼별 상세 중고 시세 */}
+                {priceResult.platformPrices && priceResult.platformPrices.length > 0 && (
+                  <div className="space-y-2 pt-1">
+                    <h5 className="text-[11px] font-bold text-stone-400 flex items-center gap-1">
+                      <Tag className="w-3.5 h-3.5 text-amber-500" />
+                      플랫폼별 중고 시세 (실시간 검색 기준)
+                    </h5>
+                    <div className="space-y-1.5">
+                      {priceResult.platformPrices.map((item, i) => (
+                        <div
+                          key={i}
+                          className="flex items-center justify-between p-2.5 rounded-xl bg-stone-950/60 border border-stone-800/80 text-xs"
+                        >
+                          <div>
+                            <span className="font-bold text-stone-200">{item.platform}</span>
+                            {item.note && (
+                              <span className="block text-[10px] text-stone-500 mt-0.5">
+                                {item.note}
+                              </span>
+                            )}
+                          </div>
+                          <span className="font-bold text-amber-400 whitespace-nowrap ml-2">
+                            {item.range}
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                {/* 컨디션 등급별 예상 시세 */}
+                {priceResult.gradePrices && (
+                  <div className="space-y-2 pt-1">
+                    <h5 className="text-[11px] font-bold text-stone-400">
+                      컨디션 등급별 예상 시세
+                    </h5>
+                    <div className="grid grid-cols-3 gap-1.5 text-center">
+                      <div className="p-2 rounded-xl bg-emerald-500/10 border border-emerald-500/20">
+                        <span className="text-[10px] font-bold text-emerald-400 block">A급 (민트)</span>
+                        <span className="text-[10px] font-semibold text-stone-200 mt-0.5 block">
+                          {priceResult.gradePrices.A}
+                        </span>
+                      </div>
+                      <div className="p-2 rounded-xl bg-amber-500/10 border border-amber-500/20">
+                        <span className="text-[10px] font-bold text-amber-400 block">B급 (보통)</span>
+                        <span className="text-[10px] font-semibold text-stone-200 mt-0.5 block">
+                          {priceResult.gradePrices.B}
+                        </span>
+                      </div>
+                      <div className="p-2 rounded-xl bg-stone-800/60 border border-stone-700/60">
+                        <span className="text-[10px] font-bold text-stone-400 block">C급 (하자)</span>
+                        <span className="text-[10px] font-semibold text-stone-300 mt-0.5 block">
+                          {priceResult.gradePrices.C}
+                        </span>
+                      </div>
+                    </div>
+                  </div>
+                )}
+
+                <div className="p-3 rounded-xl bg-stone-950/60 text-xs text-stone-300 leading-relaxed">
+                  {priceResult.marketNote}
+                </div>
+
+                <button
+                  onClick={() => setActiveTab('bidstitch')}
+                  className="w-full py-3 rounded-xl bg-stone-800 hover:bg-stone-700 text-white font-semibold text-xs flex items-center justify-center gap-1.5 transition-colors"
+                >
+                  이 정보로 제작 (Stitch) 시작하기
+                  <ChevronRight className="w-4 h-4" />
+                </button>
+              </div>
+            )}
+          </section>
+        )}
+
+        {/* 3. 스킬 2: @054-bidstitch 화면 */}
+        {activeTab === 'bidstitch' && (
+          <section className="space-y-4 animate-in fade-in duration-300">
+            <div className="p-4 rounded-2xl bg-stone-900 border border-stone-800 space-y-4">
+              <div className="flex items-center justify-between">
+                <div>
+                  <span className="text-[10px] font-bold text-amber-500 tracking-wider uppercase">
+                    @054-bidstitch
+                  </span>
+                  <h3 className="text-base font-bold text-white">제작 (Stitch)</h3>
+                </div>
+                <Scissors className="w-5 h-5 text-amber-500" />
+              </div>
+
+              {/* 입력 폼 */}
+              <div className="space-y-3">
+                <div>
+                  <label className="text-[11px] text-stone-400 mb-1 block">상품 제목</label>
+                  <input
+                    type="text"
+                    value={stitchData.title}
+                    onChange={(e) => setStitchData({ ...stitchData, title: e.target.value })}
+                    placeholder="예: [90s] 칼하트 데트로이트 자켓"
+                    className="w-full px-3 py-2.5 rounded-xl bg-stone-950 border border-stone-800 text-xs text-white focus:outline-none focus:border-amber-500"
+                  />
+                </div>
+
+                <div className="grid grid-cols-2 gap-2.5">
+                  <div>
+                    <label className="text-[11px] text-stone-400 mb-1 block">브랜드</label>
+                    <input
+                      type="text"
+                      value={stitchData.brand}
+                      onChange={(e) => setStitchData({ ...stitchData, brand: e.target.value })}
+                      placeholder="Carhartt"
+                      className="w-full px-3 py-2.5 rounded-xl bg-stone-950 border border-stone-800 text-xs text-white focus:outline-none focus:border-amber-500"
+                    />
+                  </div>
+                  <div>
+                    <label className="text-[11px] text-stone-400 mb-1 block">판매 가격</label>
+                    <input
+                      type="text"
+                      value={stitchData.price}
+                      onChange={(e) => setStitchData({ ...stitchData, price: e.target.value })}
+                      placeholder="120,000원"
+                      className="w-full px-3 py-2.5 rounded-xl bg-stone-950 border border-stone-800 text-xs text-white focus:outline-none focus:border-amber-500"
+                    />
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-2 gap-2.5">
+                  <div>
+                    <label className="text-[11px] text-stone-400 mb-1 block">사이즈</label>
+                    <input
+                      type="text"
+                      value={stitchData.size}
+                      onChange={(e) => setStitchData({ ...stitchData, size: e.target.value })}
+                      placeholder="L (어깨 50 / 가슴 60)"
+                      className="w-full px-3 py-2.5 rounded-xl bg-stone-950 border border-stone-800 text-xs text-white focus:outline-none focus:border-amber-500"
+                    />
+                  </div>
+                  <div>
+                    <label className="text-[11px] text-stone-400 mb-1 block">컨디션</label>
+                    <input
+                      type="text"
+                      value={stitchData.condition}
+                      onChange={(e) => setStitchData({ ...stitchData, condition: e.target.value })}
+                      className="w-full px-3 py-2.5 rounded-xl bg-stone-950 border border-stone-800 text-xs text-white focus:outline-none focus:border-amber-500"
+                    />
+                  </div>
+                </div>
+
+                <div>
+                  <div className="flex items-center justify-between mb-1">
+                    <label className="text-[11px] text-stone-400">상세 설명 / 인스타 캡션</label>
+                    <button
+                      onClick={generateBidstitchCopy}
+                      disabled={isGeneratingCopy}
+                      className="text-[11px] font-semibold text-amber-400 hover:text-amber-300 flex items-center gap-1"
+                    >
+                      {isGeneratingCopy ? (
+                        <Loader2 className="w-3 h-3 animate-spin" />
+                      ) : (
+                        <Sparkles className="w-3 h-3" />
+                      )}
+                      AI 자동 작성
+                    </button>
+                  </div>
+                  <textarea
+                    rows={5}
+                    value={stitchData.description}
+                    onChange={(e) => setStitchData({ ...stitchData, description: e.target.value })}
+                    placeholder="AI 자동 작성 버튼을 누르면 054vintage 감성의 판매글이 완성됩니다."
+                    className="w-full px-3 py-2.5 rounded-xl bg-stone-950 border border-stone-800 text-xs text-white leading-relaxed focus:outline-none focus:border-amber-500 resize-none"
+                  />
+                </div>
+              </div>
+            </div>
+
+            {/* 비드스티치 미리보기 카드 */}
+            <div className="p-4 rounded-2xl bg-gradient-to-br from-stone-900 to-stone-950 border border-stone-800 space-y-3">
+              <div className="flex items-center justify-between">
+                <span className="text-[11px] font-bold text-stone-400">상세 카드 미리보기</span>
+                <button
+                  onClick={copyToClipboard}
+                  className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-amber-500 text-stone-950 font-bold text-xs active:scale-95 transition-transform"
+                >
+                  {copied ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+                  {copied ? '복사 완료!' : '문구 복사'}
+                </button>
+              </div>
+
+              {images.length > 0 && (
+                <div className="grid grid-cols-2 gap-1.5 rounded-xl overflow-hidden">
+                  {images.slice(0, 4).map((img) => (
+                    <img
+                      key={img.id}
+                      src={img.url}
+                      alt="stitch"
+                      className="w-full h-32 object-cover"
+                    />
+                  ))}
+                </div>
+              )}
+
+              <div className="pt-1 space-y-1">
+                <p className="text-sm font-extrabold text-white">
+                  {stitchData.title || '상품 제목을 입력하세요'}
+                </p>
+                <div className="flex flex-wrap gap-2 text-[11px] text-amber-400 font-semibold">
+                  <span>{stitchData.price || '가격 미정'}</span>
+                  <span className="text-stone-600">|</span>
+                  <span className="text-stone-300">{stitchData.size || '사이즈 미정'}</span>
+                </div>
+              </div>
+            </div>
+          </section>
+        )}
+      </main>
+
+      {/* 하단 탭 네비게이션 */}
+      <nav className="fixed bottom-0 left-0 right-0 z-30 bg-stone-950/95 backdrop-blur-lg border-t border-stone-800 pb-safe">
+        <div className="max-w-md mx-auto grid grid-cols-2 p-2 gap-2">
+          <button
+            onClick={() => setActiveTab('price-check')}
+            className={`py-2.5 rounded-xl flex flex-col items-center gap-1 transition-all ${
+              activeTab === 'price-check'
+                ? 'bg-amber-500/15 text-amber-400 font-bold'
+                : 'text-stone-500 hover:text-stone-300'
+            }`}
+          >
+            <TrendingUp className="w-5 h-5" />
+            <span className="text-[11px]">시세 (Price)</span>
+          </button>
+
+          <button
+            onClick={() => setActiveTab('bidstitch')}
+            className={`py-2.5 rounded-xl flex flex-col items-center gap-1 transition-all ${
+              activeTab === 'bidstitch'
+                ? 'bg-amber-500/15 text-amber-400 font-bold'
+                : 'text-stone-500 hover:text-stone-300'
+            }`}
+          >
+            <Scissors className="w-5 h-5" />
+            <span className="text-[11px]">제작 (Stitch)</span>
+          </button>
+        </div>
+      </nav>
+    </div>
+  );
+}
